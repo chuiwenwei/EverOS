@@ -1,0 +1,69 @@
+name: probe-watchdog7
+
+on:
+  push:
+    branches: [probe/watchdog7]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  watcher:
+    name: ${{ matrix.os }} / watchdog ${{ matrix.watchdog }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        watchdog: ["6.0.0", "7.1.1"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      TESTS: >-
+        tests/unit/test_infra/test_cascade/test_watcher_events.py
+        tests/unit/test_infra/test_cascade/test_watcher_helpers.py
+        tests/unit/test_infra/test_cascade/test_watcher_upsert_order.py
+        tests/unit/test_infra/test_cascade/test_orchestrator.py
+        tests/integration/test_cascade_integration.py
+        tests/integration/test_cascade_scenarios.py
+        tests/integration/test_knowledge_integration.py
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv python install 3.12
+      - run: uv sync --frozen
+      - run: uv run --frozen python -m nltk.downloader -q -e -d .venv/nltk_data punkt_tab stopwords
+      - name: Select watchdog ${{ matrix.watchdog }}
+        run: |
+          uv pip install "watchdog==${{ matrix.watchdog }}"
+          uv run --no-sync python -c "import watchdog.version as v; print(v.VERSION_STRING); assert v.VERSION_STRING == '${{ matrix.watchdog }}'"
+      - name: Watcher and cascade tests, five rounds
+        run: |
+          mkdir -p probe-out
+          failed=0
+          for i in 1 2 3 4 5; do
+            uv run --no-sync pytest $TESTS -q -p no:cacheprovider -rfEs --junitxml=probe-out/round$i.xml > probe-out/round$i.log 2>&1 && rc=0 || rc=$?
+            echo "round $i rc=$rc: $(tail -1 probe-out/round$i.log)"
+            if [ "$rc" -ne 0 ]; then failed=$((failed + 1)); grep -E "^(FAILED|ERROR)" probe-out/round$i.log || true; fi
+          done
+          echo "failed rounds: $failed of 5"
+          exit "$failed"
+      - name: Full unit suite (macOS only; CI has no macOS job)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p probe-out
+          uv run --no-sync pytest tests/unit -q -p no:cacheprovider -rfE > probe-out/unit-full.log 2>&1 && rc=0 || rc=$?
+          tail -5 probe-out/unit-full.log
+          grep -E "^(FAILED|ERROR)" probe-out/unit-full.log || true
+          exit "$rc"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: probe-${{ matrix.os }}-${{ matrix.watchdog }}
+          path: probe-out
