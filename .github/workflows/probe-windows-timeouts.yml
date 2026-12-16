@@ -1,0 +1,51 @@
+name: probe-windows-timeouts
+
+on:
+  push:
+    branches: [probe/windows-timeouts]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: ${{ matrix.label }} / ${{ matrix.ref }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: base
+            repo: EverMind-AI/EverOS
+            ref: "548e43473f4664e9c171c932ba9e6c912ec9fbf1"
+          - label: pr714
+            repo: chuiwenwei/EverOS
+            ref: 8d966eac64014ce1fb15ee512ab916371dd73407
+          - label: pr686
+            repo: chuiwenwei/EverOS
+            ref: 72f6808fd17e2abcecc730ea726bb430ffbea34b
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ matrix.repo }}
+          ref: ${{ matrix.ref }}
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv python install 3.12
+      - run: uv sync --frozen
+      - name: Run the two reported Windows tests three times
+        run: |
+          for i in 1 2 3; do
+            echo "=== round $i ==="
+            uv run --no-sync pytest \
+              tests/unit/test_infra/test_cascade/test_worker.py::test_idle_time_before_a_batch_is_not_reported_as_a_stall \
+              tests/unit/test_infra/test_ome/test_partition_lifecycle.py::test_interruption_preserves_records_identity_and_capacity \
+              -q -p no:cacheprovider || true
+          done
