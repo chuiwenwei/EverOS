@@ -79,6 +79,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   missing the episodes. Enumeration and classification failures now abort the
   export with `ArchiveIntegrityError`, preserving any previous archive.
 
+- **An unreadable episode directory no longer makes resume re-extract a
+  memcell as if its episode were missing.** The daily-file listing used
+  `Path.glob` and returned an empty list for permission/I/O errors, so
+  `has_parent()` reported no episode and resume wrote a duplicate before
+  marking the memcell done. The listing now uses strict `scandir`/`stat`
+  enumeration: only a missing directory is empty; access and classification
+  errors propagate and leave the memcell pending for retry.
+
 - **A Chinese or Japanese conversation is no longer extracted as English just
   because it carries many English identifiers.** The language task can answer
   English for a mixed CJK conversation, and a failed or slow call previously
